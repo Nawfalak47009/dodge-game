@@ -2,52 +2,79 @@ const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 
 /* ===============================
-   ROAD & LANE SETUP
+   FULLSCREEN CANVAS
 ================================ */
-const ROAD_WIDTH = 220;
-const ROAD_X = (canvas.width - ROAD_WIDTH) / 2;
-
-const lanes = [
-  ROAD_X + ROAD_WIDTH * 0.2 - 20,
-  ROAD_X + ROAD_WIDTH * 0.5 - 20,
-  ROAD_X + ROAD_WIDTH * 0.8 - 20
-];
-
-let currentLane = 1;
+function resizeCanvas() {
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = Math.min(window.innerWidth, 420) * scale;
+  canvas.height = Math.min(window.innerHeight, 700) * scale;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+}
+resizeCanvas();
+window.addEventListener("resize", resizeCanvas);
 
 /* ===============================
-   IMAGE LOADING
+   ROAD & LANES
+================================ */
+const ROAD_WIDTH = 280;
+let ROAD_X;
+
+const LANE_COUNT = 3;
+const CAR_WIDTH = 40;
+const CAR_HEIGHT = 70;
+
+let lanes = [];
+let currentLane = 1;
+
+function setupLanes() {
+  ROAD_X = (canvas.width / (window.devicePixelRatio || 1) - ROAD_WIDTH) / 2;
+  const laneWidth = ROAD_WIDTH / LANE_COUNT;
+  lanes = [];
+  for (let i = 0; i < LANE_COUNT; i++) {
+    lanes.push(
+      ROAD_X + i * laneWidth + (laneWidth - CAR_WIDTH) / 2
+    );
+  }
+}
+setupLanes();
+
+/* ===============================
+   IMAGE LOADER
 ================================ */
 const images = {};
-let imagesLoaded = 0;
+let loaded = 0;
 const TOTAL_IMAGES = 4;
 
 function loadImage(key, src) {
   const img = new Image();
   img.src = src;
   img.onload = () => {
-    imagesLoaded++;
-    if (imagesLoaded === TOTAL_IMAGES) {
-      requestAnimationFrame(update);
-    }
+    loaded++;
+    if (loaded === TOTAL_IMAGES) requestAnimationFrame(update);
   };
   images[key] = img;
 }
 
 loadImage("road", "assets/road.png");
 loadImage("player", "assets/car.png");
-loadImage("obstacle", "assets/obstacle.png");
+loadImage("enemy", "assets/obstacle.png");
 loadImage("tree", "assets/tree.png");
 
 /* ===============================
    GAME OBJECTS
 ================================ */
 const player = {
-  x: lanes[currentLane],
-  y: 480,
-  width: 40,
-  height: 70
+  x: 0,
+  y: 0,
+  width: CAR_WIDTH,
+  height: CAR_HEIGHT
 };
+
+function resetPlayer() {
+  player.x = lanes[currentLane];
+  player.y = canvas.height / (window.devicePixelRatio || 1) - 100;
+}
+resetPlayer();
 
 let obstacles = [];
 let trees = [];
@@ -55,39 +82,61 @@ let roadY = 0;
 let speed = 4;
 let score = 0;
 let gameOver = false;
+let gameStarted = false;
 
 /* ===============================
-   CONTROLS
+   INPUT CONTROLS
 ================================ */
+// Keyboard
 document.addEventListener("keydown", e => {
+  if (!gameStarted) gameStarted = true;
   if (e.key === "ArrowLeft" && currentLane > 0) currentLane--;
-  if (e.key === "ArrowRight" && currentLane < 2) currentLane++;
+  if (e.key === "ArrowRight" && currentLane < LANE_COUNT - 1) currentLane++;
+});
+
+// Touch (Swipe)
+let touchStartX = 0;
+
+canvas.addEventListener("touchstart", e => {
+  gameStarted = true;
+  touchStartX = e.changedTouches[0].screenX;
+});
+
+canvas.addEventListener("touchend", e => {
+  const touchEndX = e.changedTouches[0].screenX;
+  const diff = touchEndX - touchStartX;
+
+  if (Math.abs(diff) < 40) return;
+
+  if (diff > 0 && currentLane < LANE_COUNT - 1) currentLane++;
+  if (diff < 0 && currentLane > 0) currentLane--;
 });
 
 /* ===============================
    SPAWN LOGIC
 ================================ */
 function spawnObstacle() {
-  const lane = Math.floor(Math.random() * 3);
+  const lane = Math.floor(Math.random() * LANE_COUNT);
   obstacles.push({
     x: lanes[lane],
-    y: -100,
-    width: 40,
-    height: 70
+    y: -CAR_HEIGHT,
+    width: CAR_WIDTH,
+    height: CAR_HEIGHT
   });
 }
 
 function spawnTree() {
-  const side = Math.random() > 0.5 ? "left" : "right";
   trees.push({
-    x: side === "left" ? ROAD_X - 50 : ROAD_X + ROAD_WIDTH + 10,
+    x: Math.random() > 0.5
+      ? ROAD_X - 70
+      : ROAD_X + ROAD_WIDTH + 30,
     y: -80,
     width: 40,
     height: 60
   });
 }
 
-setInterval(spawnObstacle, 1200);
+setInterval(spawnObstacle, 1100);
 setInterval(spawnTree, 700);
 
 /* ===============================
@@ -106,32 +155,45 @@ function collide(a, b) {
    GAME LOOP
 ================================ */
 function update() {
-  if (gameOver || imagesLoaded < TOTAL_IMAGES) return;
+  if (loaded < TOTAL_IMAGES) return;
 
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-  /* Road Scroll */
+  // Dark background
+  ctx.fillStyle = "rgba(0,0,0,0.75)";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Start screen
+  if (!gameStarted) {
+    ctx.fillStyle = "white";
+    ctx.font = "bold 26px Arial";
+    ctx.fillText("Tap to Start", canvas.width / 2 - 80, canvas.height / 2);
+    requestAnimationFrame(update);
+    return;
+  }
+
+  // Road
   roadY += speed;
   if (roadY >= canvas.height) roadY = 0;
 
   ctx.drawImage(images.road, ROAD_X, roadY - canvas.height, ROAD_WIDTH, canvas.height);
   ctx.drawImage(images.road, ROAD_X, roadY, ROAD_WIDTH, canvas.height);
 
-  /* Smooth Lane Move */
+  // Player smooth lane move
   player.x += (lanes[currentLane] - player.x) * 0.15;
   ctx.drawImage(images.player, player.x, player.y, player.width, player.height);
 
-  /* Trees */
+  // Trees
   trees.forEach((t, i) => {
     t.y += speed;
     ctx.drawImage(images.tree, t.x, t.y, t.width, t.height);
     if (t.y > canvas.height) trees.splice(i, 1);
   });
 
-  /* Obstacles */
+  // Obstacles
   obstacles.forEach((o, i) => {
     o.y += speed;
-    ctx.drawImage(images.obstacle, o.x, o.y, o.width, o.height);
+    ctx.drawImage(images.enemy, o.x, o.y, o.width, o.height);
 
     if (collide(player, o)) {
       gameOver = true;
@@ -145,17 +207,17 @@ function update() {
     }
   });
 
-  /* Difficulty */
+  // Difficulty
   speed += 0.002;
   score += 0.1;
 
-  /* UI */
+  // UI
   ctx.fillStyle = "rgba(0,0,0,0.6)";
-  ctx.fillRect(10, 10, 130, 40);
+  ctx.fillRect(12, 12, 140, 40);
 
   ctx.fillStyle = "#00ff99";
   ctx.font = "bold 18px Arial";
-  ctx.fillText("Score: " + Math.floor(score), 20, 35);
+  ctx.fillText("Score: " + Math.floor(score), 20, 38);
 
   ctx.fillStyle = "#ccc";
   ctx.font = "14px Arial";
